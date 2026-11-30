@@ -1,10 +1,11 @@
-"""Independent handoffs for mining, transcription and replay matching."""
+"""Independent handoffs for growth analysis, mining, transcription and replay matching."""
 import argparse
 from datetime import datetime, timedelta, timezone
 import json
 import math
 from pathlib import Path
 import re
+from statistics import median
 from urllib.parse import parse_qs, urlsplit
 
 
@@ -62,6 +63,52 @@ def mine(items, now, min_views=1000, min_per_hour=100):
         if key not in leads or velocity > leads[key]["weightedEngagementPerHour"]:
             leads[key] = record
     return sorted(leads.values(), key=lambda item: -item["weightedEngagementPerHour"])
+
+
+def growth_report(rows, now):
+    signals = mine(rows, now, min_views=1, min_per_hour=0)
+    metadata = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        try:
+            link = public_link(row.get("url", ""))
+        except (ValueError, TypeError, AttributeError):
+            continue
+        if link:
+            metadata[link[2]] = row
+
+    platforms = {}
+    for platform in ("youtube", "instagram", "tiktok"):
+        pool = [signal for signal in signals if signal["platform"] == platform and signal["channel"]]
+        sorted_pool = sorted(pool, key=lambda signal: -signal["views"])
+        channels = {signal["channel"] for signal in pool}
+        references = []
+        selected_channels = set()
+        for signal in sorted_pool:
+            if signal["channel"] in selected_channels:
+                continue
+            selected_channels.add(signal["channel"])
+            source_row = metadata[signal["url"]]
+            peers = [peer["views"] for peer in pool if peer["channel"] == signal["channel"] and peer != signal]
+            references.append({
+                **signal,
+                "metadata": source_row.get("metadata"),
+                "commentCount": source_row.get("commentCount"),
+                "commentSample": source_row.get("commentSample"),
+                "otherVideosInSample": len(peers),
+                "medianViewsOfOtherVideosInSample": median(peers) if peers else None,
+            })
+            if len(references) == 8:
+                break
+        platforms[platform] = {
+            "coverage": "sampled" if pool else "no_verified_sample",
+            "videosInSample": len(pool),
+            "channelsInSample": len(channels),
+            "references": references,
+        }
+
+    return {"sampledAt": now.isoformat(), "windowDays": 7, "platforms": platforms}
 
 
 def transcribe(leads, media, out):
@@ -157,7 +204,9 @@ def main():
     if args.stage == "mine":
         report = read(args.input)
         rows = report if isinstance(report, list) else report["metricSignals"]
-        write(args.output, mine(rows, datetime.now(timezone.utc)))
+        now = datetime.now(timezone.utc)
+        write(args.output.with_name("growth.json"), growth_report(rows, now))
+        write(args.output, mine(rows, now))
     elif args.stage == "transcribe":
         if args.media is None:
             parser.error("transcribe requires --media")

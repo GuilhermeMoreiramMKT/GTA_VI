@@ -9,11 +9,37 @@ const namedCreator = /\b(?:coringa|alanzoka|paulinho\s*(?:o\s*)?loko(?:br)?|bist
 
 type Item = {
   id: string;
-  snippet: { title: string; description: string; channelId: string; channelTitle: string; publishedAt: string; defaultAudioLanguage?: string };
+  snippet: { title: string; description: string; channelId: string; channelTitle: string; publishedAt: string; defaultAudioLanguage?: string; tags?: string[] };
+  contentDetails?: { duration?: string };
   statistics?: { viewCount?: string; likeCount?: string; commentCount?: string; subscriberCount?: string };
   liveStreamingDetails?: { actualEndTime?: string; actualStartTime?: string };
   status?: { privacyStatus?: string };
 };
+
+const commentThemes = {
+  humor: /\bk{3,}\b|[😂🤣]|\b(?:engraçad[oa]|risada|zoeira)\b/iu,
+  surprise: /\b(?:surpresa|inesperad[oa]|do nada|não esperava|plot twist)\b/iu,
+  discovery: /\b(?:descobr\w+|detalhe|não sabia|segredo)\b/iu,
+  question: /\?/u,
+};
+
+async function sampleComments(api: (resource: string, params: Record<string, string>) => Promise<any>, id: string) {
+  try {
+    const response = await api("commentThreads", {
+      part: "snippet", videoId: id, maxResults: "20", order: "relevance", textFormat: "plainText",
+      fields: "items(snippet(topLevelComment(snippet(textOriginal))))",
+    });
+    const texts: string[] = (response.items || []).flatMap((item: any) => {
+      const value = item.snippet?.topLevelComment?.snippet?.textOriginal;
+      return typeof value === "string" && value.trim() ? [value] : [];
+    });
+    const themeCounts = Object.fromEntries(Object.entries(commentThemes).map(([theme, pattern]) =>
+      [theme, texts.filter(text => pattern.test(text)).length]));
+    return { sampleSize: texts.length, themeCounts };
+  } catch {
+    return null;
+  }
+}
 
 function originalOffsets(description: string) {
   const references = new Map<string, { id: string; start: number }>();
@@ -49,7 +75,7 @@ export async function discoverClipChannels(fetchData: (url: string) => Promise<a
   const ids = [...new Set<string>(searches.flatMap(result => result.status === "fulfilled"
     ? (result.value.items || []).map((item: any) => item.id?.videoId) : []).filter(id => videoId.test(id || "")))];
   if (!ids.length) return { channels: [], candidates: [], unresolved: 0, metricSignals: [] };
-  const response = await api("videos", { part: "snippet,statistics", id: ids.join(",") });
+  const response = await api("videos", { part: "snippet,statistics,contentDetails", id: ids.join(",") });
   const signals = ((response.items || []) as Item[]).filter(item => {
     const age = now - Date.parse(item.snippet.publishedAt);
     return channelId.test(item.snippet.channelId) && !editorial.youtube.includes(item.snippet.channelId) &&
@@ -68,10 +94,19 @@ export async function discoverClipChannels(fetchData: (url: string) => Promise<a
 
   const channelIds = [...new Set(signals.map(signal => signal.item.snippet.channelId))];
   const originalIds = [...new Set(signals.flatMap(signal => signal.references.map(ref => ref.id)))].slice(0, 50);
-  const [channelData, liveData] = await Promise.all([
+  const commentIds = new Map<string, string>();
+  for (const { item } of signals) {
+    if (!commentIds.has(item.snippet.channelId) && Number(item.statistics?.commentCount) > 0) {
+      commentIds.set(item.snippet.channelId, item.id);
+    }
+    if (commentIds.size === 6) break;
+  }
+  const [channelData, liveData, commentEntries] = await Promise.all([
     api("channels", { part: "statistics", id: channelIds.join(",") }),
     originalIds.length ? api("videos", { part: "snippet,status,liveStreamingDetails", id: originalIds.join(",") }) : { items: [] },
+    Promise.all([...commentIds.values()].map(async id => [id, await sampleComments(api, id)] as const)),
   ]);
+  const commentSamples = new Map(commentEntries);
   const subscribers = new Map<string, number>(((channelData.items || []) as Item[])
     .map(item => [item.id, Number(item.statistics?.subscriberCount) || 0]));
   const channels = channelIds.map(id => {
@@ -122,6 +157,14 @@ export async function discoverClipChannels(fetchData: (url: string) => Promise<a
     channel: item.snippet.channelTitle, title: item.snippet.title,
     views: item.statistics?.viewCount == null ? null : Number(item.statistics.viewCount),
     likes: item.statistics?.likeCount == null ? null : Number(item.statistics.likeCount), shares: null,
+    metadata: {
+      channelId: item.snippet.channelId,
+      duration: item.contentDetails?.duration ?? null,
+      tags: item.snippet.tags?.slice(0, 12) ?? null,
+      descriptionHashtags: [...new Set(item.snippet.description.match(/#[\p{L}\p{N}_]+/gu) || [])].slice(0, 12),
+    },
+    commentCount: item.statistics?.commentCount == null ? null : Number(item.statistics.commentCount),
+    commentSample: commentSamples.get(item.id) ?? null,
   }));
   return { channels, metricSignals, candidates: candidates.slice(0, 10), unresolved, unresolvedSignals };
 }
