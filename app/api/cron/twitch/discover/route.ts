@@ -21,7 +21,12 @@ export async function GET(req:Request){
   for(const s of b){if(!/gta\s*(vi|6)|grand theft auto\s*(vi|6)/i.test(s.title+" "+s.game_name))continue;
    if(!result.has(s.id))result.set(s.id,{id:"channel-"+s.id,user_id:s.id,user_login:s.broadcaster_login,user_name:s.display_name,title:s.title,viewer_count:0,game_name:s.game_name,started_at:s.started_at??null});
   }
-  const rows=[...result.values()].map(x=>({...x,checked_at:new Date().toISOString()}));
+  const checkedAt = new Date().toISOString();
+  const rows = [...result.values()].map(stream => ({
+   ...stream,
+   started_at: typeof stream.started_at === "string" ? stream.started_at.trim() || null : null,
+   checked_at: checkedAt,
+  }));
   if(rows.length){const saved=await fetch(db.replace(/\/$/,"")+"/rest/v1/twitch_live_streams?on_conflict=id",{method:"POST",headers:{apikey:key,Authorization:"Bearer "+key,"Content-Type":"application/json",Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify(rows),cache:"no-store"});if(!saved.ok)throw Error("Supabase "+saved.status)}
   return NextResponse.json({ok:true,live:rows.length,priority:a.length,discovered:b.length});
  }catch(e){return NextResponse.json({error:e instanceof Error?e.message:"Twitch discovery error"},{status:502})}
