@@ -57,12 +57,25 @@ jobs:
               return gql("query {post(input:{id:" + json.dumps(post_id) + "}){" + FIELDS + "}}")["post"]
           
           def queue(org, channels):
-              start, end = "2026-12-05T03:00:00Z", "2026-12-07T02:59:59Z"
-              result = gql("query {posts(first:50,input:{organizationId:" + json.dumps(org) +
-                  ",filter:{channelIds:" + json.dumps(channels) + ",status:[scheduled,sending,sent,needs_approval],dueAt:{start:" +
-                  json.dumps(start) + ",end:" + json.dumps(end) + "}}}) {edges {node {" + FIELDS + "}} pageInfo {hasNextPage}}}")["posts"]
-              require(not result["pageInfo"]["hasNextPage"], "Buffer returned additional queue pages")
-              return [edge["node"] for edge in result["edges"]]
+              start, end = iso("2026-12-05T03:00:00Z"), iso("2026-12-07T03:00:00Z")
+              for status_filter in [",status:[scheduled]", ""]:
+                  cursor, found = None, []
+                  for _ in range(5):
+                      after = ",after:" + json.dumps(cursor) if cursor else ""
+                      result = gql("query {posts(first:50" + after + ",input:{organizationId:" + json.dumps(org) +
+                          ",sort:[{field:dueAt,direction:asc}],filter:{channelIds:" + json.dumps(channels) + status_filter +
+                          "}}) {edges {node {" + FIELDS + "}} pageInfo {hasNextPage endCursor}}}")["posts"]
+                      nodes = [edge["node"] for edge in result["edges"]]
+                      found.extend(p for p in nodes if p["dueAt"] and start <= iso(p["dueAt"]) < end and
+                                   p["status"] in {"scheduled", "sending", "sent", "needs_approval"})
+                      if not result["pageInfo"]["hasNextPage"] or any(p["dueAt"] and iso(p["dueAt"]) >= end for p in nodes):
+                          break
+                      cursor = result["pageInfo"]["endCursor"]
+                  else:
+                      require(False, "Could not cover the full Buffer queue")
+                  print("Queue candidates", len(found), "filter", bool(status_filter), flush=True)
+                  if found or not status_filter:
+                      return found
           
           def edit(post, due=None):
               desired = ',mode:customScheduled,saveToDraft:false,dueAt:' + json.dumps(due) if due else ',saveToDraft:true'
