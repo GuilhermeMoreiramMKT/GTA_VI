@@ -1,0 +1,136 @@
+name: Swap the approved Radar posts on December 5
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/radar-swap-2026-12-05.yml'
+permissions: {}
+concurrency:
+  group: radar-buffer-delivery
+  cancel-in-progress: false
+jobs:
+  swap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+    steps:
+      - name: Verify and move the selected Buffer posts
+        run: |
+          python3 - <<'PY'
+          import datetime as dt, json, os, unicodedata, urllib.request
+          
+          IDS = [
+              ["6b126b35d3e9383dde58e9c9", "6b126b36cdf2d3a0413923fe"],
+              ["6b126b3acdf2d3a0413924f1", "6b126b3bd3e9383dde58eb05"],
+              ["6b126b3ebfab66921bd15225", "6b126b3f8bc82fb2c613e0d5"],
+          ]
+          TODAY = ["2026-12-05T14:30:00Z", "2026-12-05T19:30:00Z", "2026-12-06T00:30:00Z"]
+          TOMORROW = ["2026-12-06T14:30:00Z", "2026-12-06T19:30:00Z"]
+          CAPTIONS = ["o que acontece se voce nao pula da ponte", "e o paulinho que tentou jogar a velha da torre"]
+          FIELDS = "id channelId text status dueAt"
+          
+          def require(condition, detail):
+              if not condition:
+                  raise RuntimeError(detail)
+          
+          def iso(raw):
+              return dt.datetime.fromisoformat(raw.replace("Z", "+00:00")) if raw else None
+          
+          def at(post, time):
+              return iso(post["dueAt"]) == iso(time)
+          
+          def normalized(text):
+              return "".join(c for c in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(c))
+          
+          def gql(query):
+              req = urllib.request.Request("https://api.buffer.com", data=json.dumps({"query": query}).encode(), headers={
+                  "Authorization": "Bearer " + os.environ["BUFFER_API_KEY"], "Content-Type": "application/json",
+              })
+              with urllib.request.urlopen(req, timeout=15) as response:
+                  body = json.load(response)
+              require(not body.get("errors") and body.get("data"), "Buffer rejected GraphQL request")
+              return body["data"]
+          
+          def read(post_id):
+              return gql("query {post(input:{id:" + json.dumps(post_id) + "}){" + FIELDS + "}}")["post"]
+          
+          def queue(org, channels):
+              start, end = "2026-12-05T03:00:00Z", "2026-12-07T02:59:59Z"
+              result = gql("query {posts(first:50,input:{organizationId:" + json.dumps(org) +
+                  ",filter:{channelIds:" + json.dumps(channels) + ",status:[scheduled,sending,sent,needs_approval],dueAt:{start:" +
+                  json.dumps(start) + ",end:" + json.dumps(end) + "}}}) {edges {node {" + FIELDS + "}} pageInfo {hasNextPage}}}")["posts"]
+              require(not result["pageInfo"]["hasNextPage"], "Buffer returned additional queue pages")
+              return [edge["node"] for edge in result["edges"]]
+          
+          def edit(post, due=None):
+              desired = ',mode:customScheduled,saveToDraft:false,dueAt:' + json.dumps(due) if due else ',saveToDraft:true'
+              result = gql("mutation {editPost(input:{id:" + json.dumps(post["id"]) + desired +
+                  "}) {... on PostActionSuccess {post {" + FIELDS + "}} ... on MutationError {__typename}}}")["editPost"]
+              require("post" in result and result["post"]["id"] == post["id"], "Buffer did not confirm edit")
+              updated = result["post"]
+              require((updated["status"] == "scheduled" and at(updated, due)) if due else updated["status"] == "draft",
+                      "Unexpected state after Buffer edit")
+          
+          def main():
+              require(dt.datetime.now(dt.timezone.utc) < iso(TODAY[1]) - dt.timedelta(minutes=10), "Outside the authorized schedule window")
+              previous = [[read(post_id) for post_id in pair] for pair in IDS]
+              require(all(post for pair in previous for post in pair), "An existing post was not found")
+              channels = [post["channelId"] for post in previous[0]]
+              require(len(set(channels)) == 2, "Expected two distinct known channels")
+              for index, pair in enumerate(previous):
+                  require(all(post["channelId"] == channel and at(post, TODAY[index]) and
+                              post["status"] in ({"scheduled", "sent"} if index == 0 else {"scheduled"})
+                              for post, channel in zip(pair, channels)), "Existing post time, channel or status changed")
+              orgs = gql("query {account {organizations {id}}}")["account"]["organizations"]
+              matching = []
+              for org in orgs:
+                  profiles = gql("query {channels(input:{organizationId:" + json.dumps(org["id"]) +
+                      "}) {id service isDisconnected isLocked isQueuePaused}}")["channels"]
+                  eligible = {(p["id"], p["service"].lower()) for p in profiles if not any(p[k] for k in ("isDisconnected", "isLocked", "isQueuePaused"))}
+                  if {(channels[0], "instagram"), (channels[1], "tiktok")} <= eligible:
+                      matching.append(org["id"])
+              require(len(matching) == 1, "Could not confirm the two active Buffer channels")
+              posts = queue(matching[0], channels)
+              today = {post["id"] for post in posts if iso(post["dueAt"]) < iso("2026-12-06T03:00:00Z")}
+              require(today == {pid for pair in IDS for pid in pair}, "Unexpected reservations for today")
+              target = []
+              for due, caption in zip(TOMORROW, CAPTIONS):
+                  pair = [[p for p in posts if p["channelId"] == ch and p["status"] == "scheduled"
+                           and at(p, due) and caption in normalized(p["text"])] for ch in channels]
+                  require(all(len(matches) == 1 for matches in pair), "Existing approved replacement could not be identified uniquely")
+                  target.append([matches[0] for matches in pair])
+              print("Preflight confirmed both replacement pairs and six existing reservations", flush=True)
+              attempted = []
+              try:
+                  for idx in range(2):
+                      for old, new in zip(previous[idx + 1], target[idx]):
+                          require(read(old["id"])["status"] == "scheduled" and read(new["id"])["status"] == "scheduled",
+                                  "Post no longer scheduled")
+                          attempted.append(old)
+                          edit(old)
+                          attempted.append(new)
+                          edit(new, TODAY[idx + 1])
+                  for idx, pair in enumerate(target):
+                      for old, new in zip(previous[idx + 1], pair):
+                          current = read(new["id"])
+                          require(current["status"] == "scheduled" and at(current, TODAY[idx + 1]), "Replacement not confirmed")
+                          require(read(old["id"])["status"] == "draft", "Old post still eligible")
+                          print("Confirmed", current["id"], current["channelId"], current["dueAt"], "draft", old["id"], flush=True)
+                  final = queue(matching[0], channels)
+                  require({p["id"] for p in final if iso(p["dueAt"]) < iso("2026-12-06T03:00:00Z")} ==
+                          {p["id"] for p in previous[0] + target[0] + target[1]}, "Unexpected final queue")
+              except Exception:
+                  for post in reversed(attempted):
+                      try:
+                          current = read(post["id"])
+                          if current["status"] in {"draft", "scheduled"} and (current["status"] != "scheduled" or not at(current, post["dueAt"])):
+                              edit(post, post["dueAt"])
+                          require(read(post["id"])["status"] == "scheduled" and at(read(post["id"]), post["dueAt"]), "Restore not verified")
+                      except Exception:
+                          print("Restore needs review for post", post["id"], flush=True)
+                  raise
+          
+          main()
+          PY
