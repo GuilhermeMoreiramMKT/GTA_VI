@@ -94,10 +94,16 @@ jobs:
               require(len(matching) == 1, "Could not confirm the two active Buffer channels")
               posts = queue(matching[0], channels)
               cutoff = iso("2026-12-06T03:00:00Z")
+              for p in posts:
+                  desc = normalized(p["text"] or "")
+                  print("Queue", p["id"], channels.index(p["channelId"]), p["status"], p["dueAt"],
+                        "ponte" in desc, "torre" in desc, "paulinho" in desc, "coringa" in desc, flush=True)
               target = []
               for idx, (due, caption) in enumerate(zip(TOMORROW, CAPTIONS)):
                   pair = [[p for p in posts if p["channelId"] == ch and p["status"] == "scheduled"
-                           and (at(p, due) or iso(p["dueAt"]) < cutoff) and caption in normalized(p["text"] or "")] for ch in channels]
+                           and ((at(p, due) or iso(p["dueAt"]) < cutoff) and caption in normalized(p["text"] or "") or
+                                at(p, due) and all(word in normalized(p["text"] or "") for word in
+                                                   (("ponte", "coringa", "final") if idx == 0 else ("paulinho", "velha", "torre"))))] for ch in channels]
                   print("Replacement matches", idx, [len(matches) for matches in pair], flush=True)
                   require(all(len(matches) == 1 for matches in pair), "Existing approved replacement could not be identified uniquely")
                   target.append([matches[0] for matches in pair])
