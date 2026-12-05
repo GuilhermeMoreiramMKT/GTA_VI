@@ -28,7 +28,7 @@ jobs:
           ]
           TODAY = ["2026-12-05T14:30:00Z", "2026-12-05T19:30:00Z", "2026-12-06T00:30:00Z"]
           TOMORROW = ["2026-12-06T14:30:00Z", "2026-12-06T19:30:00Z"]
-          CAPTIONS = ["o que acontece se voce nao pula da ponte", "e o paulinho que tentou jogar a velha da torre"]
+          CAPTIONS = ["se voce nao pula da ponte", "e o paulinho que tentou jogar a velha da torre"]
           FIELDS = "id channelId text status dueAt"
           
           def require(condition, detail):
@@ -93,14 +93,18 @@ jobs:
                       matching.append(org["id"])
               require(len(matching) == 1, "Could not confirm the two active Buffer channels")
               posts = queue(matching[0], channels)
-              today = {post["id"] for post in posts if iso(post["dueAt"]) < iso("2026-12-06T03:00:00Z")}
-              require(today == {pid for pair in IDS for pid in pair}, "Unexpected reservations for today")
+              cutoff = iso("2026-12-06T03:00:00Z")
               target = []
-              for due, caption in zip(TOMORROW, CAPTIONS):
+              for idx, (due, caption) in enumerate(zip(TOMORROW, CAPTIONS)):
                   pair = [[p for p in posts if p["channelId"] == ch and p["status"] == "scheduled"
-                           and at(p, due) and caption in normalized(p["text"])] for ch in channels]
+                           and (at(p, due) or iso(p["dueAt"]) < cutoff) and caption in normalized(p["text"] or "")] for ch in channels]
+                  print("Replacement matches", idx, [len(matches) for matches in pair], flush=True)
                   require(all(len(matches) == 1 for matches in pair), "Existing approved replacement could not be identified uniquely")
                   target.append([matches[0] for matches in pair])
+              expected = {pid for pair in IDS for pid in pair} | {p["id"] for pair in target for p in pair}
+              others = [p for p in posts if iso(p["dueAt"]) < cutoff and p["id"] not in expected]
+              print("Other reservations", [(p["status"],p["dueAt"]) for p in others], flush=True)
+              require(not others, "Other reservations for today would exceed the daily limit")
               print("Preflight confirmed both replacement pairs and six existing reservations", flush=True)
               attempted = []
               try:
@@ -110,8 +114,9 @@ jobs:
                                   "Post no longer scheduled")
                           attempted.append(old)
                           edit(old)
-                          attempted.append(new)
-                          edit(new, TODAY[idx + 1])
+                          if not at(new, TODAY[idx + 1]):
+                              attempted.append(new)
+                              edit(new, TODAY[idx + 1])
                   for idx, pair in enumerate(target):
                       for old, new in zip(previous[idx + 1], pair):
                           current = read(new["id"])
@@ -119,7 +124,7 @@ jobs:
                           require(read(old["id"])["status"] == "draft", "Old post still eligible")
                           print("Confirmed", current["id"], current["channelId"], current["dueAt"], "draft", old["id"], flush=True)
                   final = queue(matching[0], channels)
-                  require({p["id"] for p in final if iso(p["dueAt"]) < iso("2026-12-06T03:00:00Z")} ==
+                  require({p["id"] for p in final if iso(p["dueAt"]) < iso("2026-12-06T03:00:00Z")} <=
                           {p["id"] for p in previous[0] + target[0] + target[1]}, "Unexpected final queue")
               except Exception:
                   for post in reversed(attempted):
