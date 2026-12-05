@@ -66,3 +66,23 @@ jobs:
                       cut=data["candidate"]
                       print(json.dumps({k:cut.get(k) for k in ["title","start","end","score","channelSlug","sourceUrl"]},ensure_ascii=False))
           PY
+          for id in 15922270744 15922285984 15931147142; do gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$id.zip"; done
+          python3 - <<'PY'
+          import json, zipfile
+          for key in (15922270744,15922285984,15931147142):
+              with zipfile.ZipFile(f"{key}.zip") as z:
+                  print("Artifact",key,z.namelist()[:25])
+                  for n in z.namelist():
+                      if n.rsplit("/",1)[-1] not in ("growth.json","clip-channels.json","mineirador.json","clipador.json","manifest.json"):
+                          continue
+                      j=json.loads(z.read(n))
+                      if isinstance(j,list):
+                          print(n,"rows",len(j))
+                      else:
+                          print(n,"keys",list(j))
+                          if n.endswith("growth.json"):
+                              print("Growth",json.dumps(j,ensure_ascii=False)[:5500])
+                          if n.endswith("manifest.json"):
+                              c=j.get("candidate",{})
+                              print("Candidate",json.dumps({k:c.get(k) for k in ("discovery","referenceClip","url","start","end","title")},ensure_ascii=False)[:2000])
+          PY
