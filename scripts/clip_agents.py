@@ -18,25 +18,26 @@ def write(path, value):
 
 
 def public_link(url):
+    """Accept only platform-native short-form surfaces, never generic YouTube watch URLs or IG posts."""
     link = urlsplit(url)
     if link.scheme != "https" or link.username or link.password or link.port:
         return None
     host, path = link.hostname, link.path
-    if host in {"youtube.com", "www.youtube.com", "youtu.be"}:
-        video = parse_qs(link.query).get("v", [""])[0] if path == "/watch" else path.split("/")[-1]
-        if re.fullmatch(r"[A-Za-z0-9_-]{11}", video):
-            return "youtube", video, "https://www.youtube.com/watch?v=" + video
-    if host in {"instagram.com", "www.instagram.com"}:
-        match = re.fullmatch(r"/(?:reel|p)/([\w-]+)/?", path)
+    if host in {"youtube.com", "www.youtube.com", "m.youtube.com"}:
+        match = re.fullmatch(r"/shorts/([A-Za-z0-9_-]{11})/?", path)
         if match:
             video = match[1]
-            return "instagram", video, "https://www.instagram.com/" + path.strip("/") + "/"
+            return "youtube", video, "https://www.youtube.com/shorts/" + video
+    if host in {"instagram.com", "www.instagram.com"}:
+        match = re.fullmatch(r"/reel/([\\w-]+)/?", path)
+        if match:
+            video = match[1]
+            return "instagram", video, "https://www.instagram.com/reel/" + video + "/"
     if host in {"tiktok.com", "www.tiktok.com"}:
-        match = re.fullmatch(r"/(@[\w.-]+)/video/(\d+)/?", path)
+        match = re.fullmatch(r"/(@[\\w.-]+)/video/(\\d+)/?", path)
         if match:
             return "tiktok", match[2], f"https://www.tiktok.com/{match[1]}/video/{match[2]}"
     return None
-
 
 def mine(items, now, min_views=1000, min_per_hour=100):
     leads = {}
