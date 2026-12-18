@@ -96,10 +96,26 @@ jobs:
           assert {channel["channel"] for channel in kick["channels"]} == set(EDITORIAL["kick"])
           data["providers"]["kick"] = kick["provider"]
           from pathlib import Path
+          from urllib.parse import urlparse, parse_qs
           report = Path("output/clip-channels.json")
           signals = json.loads(report.read_text())["candidates"] if report.is_file() else []
-          merged = {c["id"]: c for c in data["candidates"] + kick["candidates"] + signals}
-          assert all(declared_creator(c) for c in merged.values()), "Unexpected creator in focused discovery"
+          # Public Shorts/Reels/TikToks are discovery references only. They must never
+          # be downloaded and rendered as publishable media; publishing requires the
+          # authorized original replay/VOD.
+          def authorized_replay(candidate):
+              if not declared_creator(candidate):
+                  return False
+              source = candidate.get("source")
+              url = urlparse(candidate.get("url", ""))
+              slug = str(candidate.get("channelSlug", "")).lower()
+              if source == "Kick":
+                  return slug in EDITORIAL["kick"] and url.hostname in {"kick.com", "www.kick.com"} and url.path.startswith(f"/{slug}/videos/")
+              if source == "YouTube":
+                  video_id = parse_qs(url.query).get("v", [""])[0]
+                  return video_id == "QhKWnCPIhiU" and url.hostname in {"youtube.com", "www.youtube.com", "youtu.be"}
+              return False
+          references = data["candidates"] + kick["candidates"] + signals
+          merged = {c["id"]: c for c in references if authorized_replay(c)}
           candidates = [c for c in merged.values() if c["id"] not in state["excluded"] and not flagged_text(c.get("title"))]
           receipt = {"editorialFocus":EDITORIAL["focus"],"minScore":EDITORIAL["minScore"],"run":os.environ["GITHUB_RUN_ID"],"providers":data["providers"],"kick":kick["channels"],"qualified":sum(c["score"]>=EDITORIAL["minScore"] for c in merged.values()),"fallback":sum(c["score"]<EDITORIAL["minScore"] for c in candidates),"new":len(candidates),"remaining":state["remaining"]}
           with open("output/focus.json","w") as file:
