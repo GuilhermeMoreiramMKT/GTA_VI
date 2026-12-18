@@ -29,12 +29,12 @@ def public_link(url):
             video = match[1]
             return "youtube", video, "https://www.youtube.com/shorts/" + video
     if host in {"instagram.com", "www.instagram.com"}:
-        match = re.fullmatch(r"/reel/([\\w-]+)/?", path)
+        match = re.fullmatch(r"/reel/([A-Za-z0-9_-]+)/?", path)
         if match:
             video = match[1]
             return "instagram", video, "https://www.instagram.com/reel/" + video + "/"
     if host in {"tiktok.com", "www.tiktok.com"}:
-        match = re.fullmatch(r"/(@[\\w.-]+)/video/(\\d+)/?", path)
+        match = re.fullmatch(r"/(@[A-Za-z0-9_.-]+)/video/(\\d+)/?", path)
         if match:
             return "tiktok", match[2], f"https://www.tiktok.com/{match[1]}/video/{match[2]}"
     return None
