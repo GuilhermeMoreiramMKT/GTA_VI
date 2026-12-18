@@ -35,6 +35,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Verify short-form source filters
+        run: python -m unittest tests.test_clip_agents_short_sources
       - name: Mineirador - receber métricas e gerar links
         env:
           GH_TOKEN: ${{ github.token }}
