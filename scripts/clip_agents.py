@@ -34,7 +34,7 @@ def public_link(url):
             video = match[1]
             return "instagram", video, "https://www.instagram.com/reel/" + video + "/"
     if host in {"tiktok.com", "www.tiktok.com"}:
-        match = re.fullmatch(r"/(@[A-Za-z0-9_.-]+)/video/(\\d+)/?", path)
+        match = re.fullmatch(r"/(@[A-Za-z0-9_.-]+)/video/([0-9]+)/?", path)
         if match:
             return "tiktok", match[2], f"https://www.tiktok.com/{match[1]}/video/{match[2]}"
     return None
