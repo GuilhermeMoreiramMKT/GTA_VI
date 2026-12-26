@@ -47,7 +47,7 @@ def duration_seconds(item):
     metadata = item.get("metadata")
     value = metadata.get("duration") if isinstance(metadata, dict) else None
     if isinstance(value, str):
-        match = re.fullmatch(r"PT(?:(\\d+(?:\\.\\d+)?)H)?(?:(\\d+(?:\\.\\d+)?)M)?(?:(\\d+(?:\\.\\d+)?)S)?", value)
+        match = re.fullmatch(r"PT(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?", value)
         if match and any(part is not None for part in match.groups()):
             hours, minutes, seconds = (float(part or 0) for part in match.groups())
             return round(hours * 3600 + minutes * 60 + seconds, 3)
