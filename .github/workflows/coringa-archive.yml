@@ -38,7 +38,7 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
           fi
-          python3 -m pip install 'yt-dlp==2026.11.23' 'faster-whisper==1.1.1' 'ctranslate2==4.6.0' 'sentencepiece==0.2.0' 'requests==2.32.5' 'huggingface-hub==0.29.3'
+          python3 -m pip install 'yt-dlp[default,curl-cffi]==2026.11.23' 'faster-whisper==1.1.1' 'ctranslate2==4.6.0' 'sentencepiece==0.2.0' 'requests==2.32.5' 'huggingface-hub==0.29.3'
       - name: Transcribe, rank and edit cuts for content review
         env:
           GH_TOKEN: ${{ github.token }}
