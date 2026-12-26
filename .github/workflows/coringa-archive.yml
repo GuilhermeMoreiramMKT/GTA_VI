@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/coringa-archive.yml'
       - 'scripts/scan_coringa_archive.py'
+      - 'scripts/produce_candidate.py'
 permissions:
   contents: read
   actions: read
