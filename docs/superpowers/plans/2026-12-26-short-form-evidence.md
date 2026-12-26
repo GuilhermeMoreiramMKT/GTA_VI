@@ -37,5 +37,5 @@
 - [x] Write regression tests for numeric/ISO duration and missing duration.
 - [x] Verify tests fail against current output because evidence fields are absent.
 - [x] Add duration normalization and explicit format labels.
-- [ ] Run the workflow's short-source unit test and full workflow validation.
-- [ ] Review the resulting diff and workflow outcome.
+- [x] Run the workflow's short-source unit test and full workflow validation (run 51944698919 succeeded).
+- [x] Review the resulting diff and workflow outcome; add the archive renderer to workflow path filters so renderer changes trigger the archive pipeline.
