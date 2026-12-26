@@ -39,6 +39,24 @@ def public_link(url):
             return "tiktok", match[2], f"https://www.tiktok.com/{match[1]}/video/{match[2]}"
     return None
 
+
+def duration_seconds(item):
+    value = item.get("duration")
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0:
+        return round(float(value), 3)
+    metadata = item.get("metadata")
+    value = metadata.get("duration") if isinstance(metadata, dict) else None
+    if isinstance(value, str):
+        match = re.fullmatch(r"PT(?:(\\d+(?:\\.\\d+)?)H)?(?:(\\d+(?:\\.\\d+)?)M)?(?:(\\d+(?:\\.\\d+)?)S)?", value)
+        if match and any(part is not None for part in match.groups()):
+            hours, minutes, seconds = (float(part or 0) for part in match.groups())
+            return round(hours * 3600 + minutes * 60 + seconds, 3)
+    return None
+
+
+def short_format(platform):
+    return {"youtube": "youtube_short", "instagram": "instagram_reel", "tiktok": "tiktok_video"}[platform]
+
 def mine(items, now, min_views=1000, min_per_hour=100):
     leads = {}
     for item in items:
@@ -57,7 +75,8 @@ def mine(items, now, min_views=1000, min_per_hour=100):
         velocity = (views + 4 * (metrics["likes"] or 0) + 8 * (metrics["shares"] or 0)) / max(2, age.total_seconds()/3600)
         if velocity < min_per_hour:
             continue
-        record = {"platform": platform, "id": video, "url": url, "publishedAt": item["publishedAt"],
+        record = {"platform": platform, "format": short_format(platform), "id": video, "url": url,
+                  "publishedAt": item["publishedAt"], "durationSeconds": duration_seconds(item),
                   "channel": item.get("channel"), "title": item.get("title"), **metrics,
                   "weightedEngagementPerHour": round(velocity, 2)}
         key = (platform, video)
